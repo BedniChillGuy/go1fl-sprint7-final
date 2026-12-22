@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCafeNegative(t *testing.T) {
@@ -21,6 +22,7 @@ func TestCafeNegative(t *testing.T) {
 		{"/cafe", http.StatusBadRequest, "unknown city"},
 		{"/cafe?city=omsk", http.StatusBadRequest, "unknown city"},
 		{"/cafe?city=tula&count=na", http.StatusBadRequest, "incorrect count"},
+		{"/cafe?city=moscow&count=abc", http.StatusBadRequest, "incorrect count"},
 	}
 	for _, v := range requests {
 		response := httptest.NewRecorder()
@@ -53,12 +55,15 @@ func TestCafeWhenOk(t *testing.T) {
 func TestCafeSearch(t *testing.T) {
 	cases := []struct {
 		name, city, search, want string
+		wantCount                int
 	}{
-		{"matching substring", "moscow", "кофе", "Мир кофе,Кофе и завтраки"},
-		{"case insensitive", "moscow", "ЛОЖКА", "Ложка и вилка"},
-		{"another city", "tula", "завтрак", "Поздний завтрак"},
-		{"no matches", "tula", "пицца", ""},
-		{"empty search", "tula", "", "Пир и мир,Красиво есть не запретишь,Поздний завтрак"},
+		{"matching substring", "moscow", "кофе", "Мир кофе,Кофе и завтраки", 2},
+		{"one match", "moscow", "вилка", "Ложка и вилка", 1},
+		{"no matches in Moscow", "moscow", "фасоль", "", 0},
+		{"case insensitive", "moscow", "ЛОЖКА", "Ложка и вилка", 1},
+		{"another city", "tula", "завтрак", "Поздний завтрак", 1},
+		{"no matches", "tula", "пицца", "", 0},
+		{"empty search", "tula", "", "Пир и мир,Красиво есть не запретишь,Поздний завтрак", 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,8 +71,17 @@ func TestCafeSearch(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/cafe?"+query.Encode(), nil)
 			res := httptest.NewRecorder()
 			mainHandle(res, req)
-			assert.Equal(t, http.StatusOK, res.Code)
-			assert.Equal(t, tc.want, strings.TrimSpace(res.Body.String()))
+			require.Equal(t, http.StatusOK, res.Code)
+			body := strings.TrimSpace(res.Body.String())
+			var cafes []string
+			if body != "" {
+				cafes = strings.Split(body, ",")
+			}
+			assert.Len(t, cafes, tc.wantCount)
+			for _, cafe := range cafes {
+				assert.True(t, strings.Contains(strings.ToLower(cafe), strings.ToLower(tc.search)), cafe)
+			}
+			assert.Equal(t, tc.want, body)
 		})
 	}
 }
@@ -75,15 +89,14 @@ func TestCafeSearch(t *testing.T) {
 func TestCafeCount(t *testing.T) {
 	cases := []struct {
 		name, count string
-		status      int
+		wantCount   int
 		want        string
 	}{
-		{"one cafe", "1", http.StatusOK, "Мир кофе"},
-		{"two cafes", "2", http.StatusOK, "Мир кофе,Сладкоежка"},
-		{"zero cafes", "0", http.StatusOK, ""},
-		{"default count", "", http.StatusOK, "Мир кофе,Сладкоежка,Кофе и завтраки,Сытый студент,Ложка и вилка"},
-		{"more than available", "99", http.StatusOK, "Мир кофе,Сладкоежка,Кофе и завтраки,Сытый студент,Ложка и вилка"},
-		{"invalid number", "abc", http.StatusBadRequest, "incorrect count"},
+		{"one cafe", "1", 1, "Мир кофе"},
+		{"two cafes", "2", 2, "Мир кофе,Сладкоежка"},
+		{"zero cafes", "0", 0, ""},
+		{"default count", "", 5, "Мир кофе,Сладкоежка,Кофе и завтраки,Сытый студент,Ложка и вилка"},
+		{"more than available", "100", 5, "Мир кофе,Сладкоежка,Кофе и завтраки,Сытый студент,Ложка и вилка"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -93,8 +106,14 @@ func TestCafeCount(t *testing.T) {
 			}
 			res := httptest.NewRecorder()
 			mainHandle(res, httptest.NewRequest(http.MethodGet, "/cafe?"+query.Encode(), nil))
-			assert.Equal(t, tc.status, res.Code)
-			assert.Equal(t, tc.want, strings.TrimSpace(res.Body.String()))
+			require.Equal(t, http.StatusOK, res.Code)
+			body := strings.TrimSpace(res.Body.String())
+			var cafes []string
+			if body != "" {
+				cafes = strings.Split(body, ",")
+			}
+			assert.Len(t, cafes, tc.wantCount)
+			assert.Equal(t, tc.want, body)
 		})
 	}
 }
